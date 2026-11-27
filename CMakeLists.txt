@@ -76,6 +76,30 @@ if(BUILD_TESTING)
     add_termcalc_test(constants_boltzmann "kB" "1\\.380649e-23")
     add_termcalc_test(constants_photon_energy "h*10e9/eV" "4\\.135667696")
     add_termcalc_test(constants_quantum_resistance "RK" "25812\\.80745")
+
+    add_termcalc_test(rm1_default "rm1(100,5)" "^112\\.5[\r\n]")
+    add_termcalc_test(rm1_epley_by_id "rm1(100,5,1)" "^116\\.666666667")
+    add_termcalc_test(rm1_epley_by_name "rm1(100,5,\"Epley\")" "^116\\.666666667")
+    add_termcalc_test(rm1_brzycki "rm1(100,5,2)" "^112\\.5[\r\n]")
+    add_termcalc_test(rm1_lombardi "rm1(100,5,3)" "^117\\.461894309")
+    add_termcalc_test(rm1_oconnor "rm1(100,10,\"O'Connor\")" "^125[\r\n]")
+    add_termcalc_test(rm1_lander "rm1(100,10,5)" "^134\\.070362808")
+    add_termcalc_test(rm1_mayhew "rm1(100,5,6)" "^119\\.010680452")
+    add_termcalc_test(rm1_wathen "rm1(100,5,'wathen')" "^116\\.582505291")
+    add_termcalc_test(rm1_maximal_single "rm1(102.5,1,6)" "^102\\.5[\r\n]")
+
+    add_test(NAME rm1_fractional_reps COMMAND c "rm1(100,2.5)")
+    add_test(NAME rm1_invalid_weight COMMAND c "rm1(0,5)")
+    add_test(NAME rm1_brzycki_limit COMMAND c "rm1(100,37)")
+    add_test(NAME rm1_lander_limit COMMAND c "rm1(100,38,\"lander\")")
+    add_test(NAME rm1_extra_argument COMMAND c "rm1(100,5,2,3)")
+    add_test(NAME rm1_unknown_method COMMAND c "rm1(100,1,\"unknown\")")
+    add_test(NAME rm1_fractional_method COMMAND c "rm1(100,5,1.5)")
+    add_test(NAME rm1_method_out_of_range COMMAND c "rm1(100,5,8)")
+    add_test(NAME rm1_removed_function COMMAND c "rm1_epley(100,5)")
+    set_tests_properties(rm1_fractional_reps rm1_invalid_weight rm1_brzycki_limit
+        rm1_lander_limit rm1_extra_argument rm1_unknown_method rm1_fractional_method
+        rm1_method_out_of_range rm1_removed_function PROPERTIES WILL_FAIL TRUE)
 endif()
 
 # Optimize for speed

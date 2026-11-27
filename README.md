@@ -28,6 +28,7 @@ c '4*GiB'            # 4294967296
 c 4 * GiB            # 4294967296
 c 'c0/2.45e9'        # 0.122364... m, free-space wavelength at 2.45 GHz
 c 'sqrt(mu0/eps0)'   # 376.730... ohm, free-space impedance
+c 'rm1(100,5)'       # 112.5, estimated one-rep max
 c                    # interactive mode
 ```
 
@@ -58,6 +59,47 @@ c                    # interactive mode
 | Bitwise (2-arg) | `bxor(a,b)` `band(a,b)` `bor(a,b)` `shl(x,n)` `shr(x,n)` |
 | Format | `hex()` `bin()` `oct()` `dec()` |
 | Bytes | `toKiB` `toMiB` `toGiB` `toTiB` `toKB` `toMB` `toGB` `toTB` |
+| Strength | `rm1(weight,reps[,method])` |
+
+### One-rep max
+
+`rm1(weight,reps[,method])` estimates the heaviest weight you could lift for one
+rep. Enter a positive weight and the maximum number of reps you could complete
+with it in one set. The result uses the same unit as the weight you enter. For
+a one-rep set, it returns the input weight.
+
+The optional method is an integer ID or a quoted name. Names are case-insensitive.
+If you omit it, `rm1` uses Brzycki, which performed well on low-rep bench press
+sets in comparative studies. [Mayhew et al., 1995](https://pubmed.ncbi.nlm.nih.gov/7500624/)
+· [Reynolds et al., 2006](https://www.unm.edu/~rrobergs/478RMStrengthPrediction.pdf)
+
+```bash
+c 'rm1(100,5)'           # 112.5, Brzycki
+c 'rm1(100,5,1)'         # 116.666666667, Epley
+c 'rm1(100,5,"Epley")'   # 116.666666667, Epley
+```
+
+| ID | Method name | Equation (`w` = weight, `r` = reps) | 100 × 5 | 100 × 10 |
+|---:|-------------|----------|--------:|---------:|
+| 1 | `"epley"` | `w * (1 + r/30)` | 116.67 | 133.33 |
+| 2 | `"brzycki"` (default) | `w / ((37 - r)/36)` | 112.50 | 133.33 |
+| 3 | `"lombardi"` | `w * r^0.1` | 117.46 | 125.89 |
+| 4 | `"oconnor"` or `"O'Connor"` | `w * (1 + 0.025*r)` | 112.50 | 125.00 |
+| 5 | `"lander"` | `w / (1.013 - 0.0267123*r)` | 113.71 | 134.07 |
+| 6 | `"mayhew"` | `w / (0.522 + 0.419*exp(-0.055*r))` | 119.01 | 130.93 |
+| 7 | `"wathen"` | `w / (0.488 + 0.538*exp(-0.075*r))` | 116.58 | 134.75 |
+
+For a practical estimate, use a set of 10 reps or fewer. In a study of bench
+press and leg press, five-rep sets gave more accurate predictions than sets of
+10 or 20. Brzycki and Lander also have mathematical limits where their
+denominators cease to be positive, at 37 and 38 reps respectively.
+[Reynolds et al., 2006](https://www.unm.edu/~rrobergs/478RMStrengthPrediction.pdf)
+
+The table shows how much the same input can vary across formulas. Exercise-specific
+models can account for differences such as lifters generally doing more leg press
+reps than bench press reps at the same percentage of their max.
+[Formula reference](https://journal.iusca.org/index.php/Journal/article/download/327/417)
+· [Nuzzo et al., 2024](https://link.springer.com/article/10.1007/s40279-023-01937-7)
 
 ### Constants
 

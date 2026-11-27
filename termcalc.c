@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 #include <ctype.h>
 #include <stdint.h>
@@ -150,13 +151,13 @@ static void set_var(const char *name, double value) {
 // ============================================================================
 
 typedef enum {
-    TOK_NUM, TOK_ID, TOK_OP, TOK_LPAREN, TOK_RPAREN, TOK_END, TOK_ERR
+    TOK_NUM, TOK_ID, TOK_STRING, TOK_OP, TOK_LPAREN, TOK_RPAREN, TOK_END, TOK_ERR
 } TokenType;
 
 typedef struct {
     TokenType type;
     double num;
-    char id[MAX_NAME];
+    char text[MAX_NAME];
     char op;
     char op2;  // for two-char operators like << >>
 } Token;
@@ -237,13 +238,28 @@ static void next_token(Parser *p) {
     // Try parsing a number first
     if (parse_number(p)) return;
 
+    if (*p->pos == '"' || *p->pos == '\'') {
+        char quote = *p->pos++;
+        const char *start = p->pos;
+        while (*p->pos && *p->pos != quote) ++p->pos;
+        size_t length = (size_t)(p->pos - start);
+        p->cur.type = TOK_ERR;
+        if (*p->pos != quote) return;
+        ++p->pos;
+        if (length >= sizeof(p->cur.text)) return;
+        memcpy(p->cur.text, start, length);
+        p->cur.text[length] = '\0';
+        p->cur.type = TOK_STRING;
+        return;
+    }
+
     // Identifier (variable or function)
     if (isalpha((unsigned char)*p->pos) || *p->pos == '_') {
         int i = 0;
         while ((isalnum((unsigned char)*p->pos) || *p->pos == '_') && i < MAX_NAME - 1) {
-            p->cur.id[i++] = *p->pos++;
+            p->cur.text[i++] = *p->pos++;
         }
-        p->cur.id[i] = '\0';
+        p->cur.text[i] = '\0';
         p->cur.type = TOK_ID;
         return;
     }
@@ -327,6 +343,60 @@ static double tan_deg(double deg) {
     double c = cos_deg(deg);
     if (c == 0.0) return s > 0 ? INFINITY : -INFINITY;
     return s / c;
+}
+
+typedef enum {
+    RM1_INVALID, RM1_EPLEY, RM1_BRZYCKI, RM1_LOMBARDI, RM1_OCONNOR,
+    RM1_LANDER, RM1_MAYHEW, RM1_WATHEN, RM1_METHOD_COUNT
+} Rm1Method;
+
+static const char *const rm1_method_names[RM1_METHOD_COUNT] = {
+    [RM1_EPLEY] = "epley",
+    [RM1_BRZYCKI] = "brzycki",
+    [RM1_LOMBARDI] = "lombardi",
+    [RM1_OCONNOR] = "oconnor",
+    [RM1_LANDER] = "lander",
+    [RM1_MAYHEW] = "mayhew",
+    [RM1_WATHEN] = "wathen",
+};
+
+static double estimate_1rm(Rm1Method method, double weight, double reps) {
+    if (!isfinite(weight) || weight <= 0.0) {
+        fprintf(stderr, "rm1 requires a finite, positive weight\n");
+        return NAN;
+    }
+    if (!isfinite(reps) || reps < 1.0 || reps != floor(reps)) {
+        fprintf(stderr, "rm1 requires a positive whole number of reps\n");
+        return NAN;
+    }
+
+    // Each equation gives the lifted weight as a fraction of the estimated max.
+    double fraction;
+    switch (method) {
+        case RM1_EPLEY:    fraction = 1.0 / (1.0 + reps / 30.0); break;
+        case RM1_BRZYCKI:  fraction = (37.0 - reps) / 36.0; break;
+        case RM1_LOMBARDI: fraction = 1.0 / pow(reps, 0.1); break;
+        case RM1_OCONNOR:  fraction = 1.0 / (1.0 + 0.025 * reps); break;
+        case RM1_LANDER:   fraction = 1.013 - 0.0267123 * reps; break;
+        case RM1_MAYHEW:   fraction = 0.522 + 0.419 * exp(-0.055 * reps); break;
+        case RM1_WATHEN:   fraction = 0.488 + 0.538 * exp(-0.075 * reps); break;
+        default: return NAN;
+    }
+
+    // A maximal single already gives the 1RM.
+    if (reps == 1.0) return weight;
+    if (fraction <= 0.0) {
+        fprintf(stderr, "rm1 method %s is undefined for %.12g reps\n",
+                rm1_method_names[method], reps);
+        return NAN;
+    }
+
+    double estimate = weight / fraction;
+    if (!isfinite(estimate)) {
+        fprintf(stderr, "rm1 result is out of range\n");
+        return NAN;
+    }
+    return estimate;
 }
 
 // Two-argument functions
@@ -417,6 +487,56 @@ static double call_func(const char *name, double arg) {
     return NAN;
 }
 
+static Rm1Method parse_rm1_method(Parser *p) {
+    if (p->cur.type == TOK_STRING) {
+        const char *name = p->cur.text;
+        if (strcasecmp(name, "o'connor") == 0) name = "oconnor";
+        Rm1Method method = RM1_INVALID;
+        for (int i = RM1_EPLEY; i < RM1_METHOD_COUNT; ++i) {
+            if (strcasecmp(name, rm1_method_names[i]) == 0) {
+                method = (Rm1Method)i;
+                break;
+            }
+        }
+        next_token(p);
+        return method;
+    }
+
+    double number = parse_expr(p);
+    if (number >= RM1_EPLEY && number < RM1_METHOD_COUNT && number == floor(number)) {
+        return (Rm1Method)number;
+    }
+    return RM1_INVALID;
+}
+
+static double parse_rm1(Parser *p) {
+    double weight = parse_expr(p);
+    if (p->cur.type != TOK_OP || p->cur.op != ',') {
+        fprintf(stderr, "expected rm1(weight,reps[,method])\n");
+        return NAN;
+    }
+    next_token(p);
+    double reps = parse_expr(p);
+
+    Rm1Method method = RM1_BRZYCKI;
+    if (p->cur.type == TOK_OP && p->cur.op == ',') {
+        next_token(p);
+        method = parse_rm1_method(p);
+    }
+    if (p->cur.type != TOK_RPAREN) {
+        fprintf(stderr, "expected rm1(weight,reps[,method])\n");
+        return NAN;
+    }
+    next_token(p);
+
+    if (method == RM1_INVALID) {
+        fprintf(stderr, "rm1 method must be an integer from %d to %d or a quoted formula name\n",
+                RM1_EPLEY, RM1_METHOD_COUNT - 1);
+        return NAN;
+    }
+    return estimate_1rm(method, weight, reps);
+}
+
 // primary: number | identifier | function(expr) | (expr) | -primary | ~primary
 static double parse_primary(Parser *p) {
     // Unary minus/plus
@@ -452,22 +572,21 @@ static double parse_primary(Parser *p) {
     // Identifier or function call
     if (p->cur.type == TOK_ID) {
         char name[MAX_NAME];
-        strcpy(name, p->cur.id);
+        strcpy(name, p->cur.text);
         next_token(p);
 
         // Function call
         if (p->cur.type == TOK_LPAREN) {
             next_token(p);
-            double arg1 = parse_expr(p);
+            if (strcmp(name, "rm1") == 0) return parse_rm1(p);
 
-            // Check for second argument
+            double arg1 = parse_expr(p);
             if (p->cur.type == TOK_OP && p->cur.op == ',') {
                 next_token(p);
                 double arg2 = parse_expr(p);
                 if (p->cur.type == TOK_RPAREN) next_token(p);
                 return call_func2(name, arg1, arg2);
             }
-
             if (p->cur.type == TOK_RPAREN) next_token(p);
             return call_func(name, arg1);
         }
@@ -575,7 +694,7 @@ static double evaluate(const char *input) {
     // Check for assignment: name = expr
     if (p.cur.type == TOK_ID) {
         char name[MAX_NAME];
-        strcpy(name, p.cur.id);
+        strcpy(name, p.cur.text);
 
         const char *saved = p.pos;
         Token saved_tok = p.cur;
@@ -704,6 +823,9 @@ static void repl(void) {
             puts("               bxor(a,b) band(a,b) bor(a,b) shl(x,n) shr(x,n)");
             puts("  format:      hex() bin() oct() dec()");
             puts("  bytes:       toKiB toMiB toGiB toTiB toKB toMB toGB toTB");
+            puts("  1RM:         rm1(weight,reps[,method]) defaults to Brzycki");
+            puts("               1 \"epley\", 2 \"brzycki\", 3 \"lombardi\", 4 \"oconnor\"");
+            puts("               5 \"lander\", 6 \"mayhew\", 7 \"wathen\"");
             puts("");
             puts("CONSTANTS");
             puts("  pi e ans");
@@ -721,6 +843,8 @@ static void repl(void) {
             puts("  not8(0xF0)           -> 15");
             puts("  4*GiB                -> 4294967296");
             puts("  toMiB(4*GiB)         -> 4096");
+            puts("  rm1(100,5)           -> 112.5");
+            puts("  rm1(100,5,\"epley\")   -> 116.666666667");
             puts("");
             puts("exit: q, quit, exit, or Ctrl+D");
             free(line);
