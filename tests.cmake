@@ -508,3 +508,28 @@ add_test(NAME "repl:failed_assignment_sets_nothing"
         sh -c "printf '%s\\n' 'x=5 6' 'x' | \"$1\"" sh $<TARGET_FILE:c>)
 set_tests_properties("repl:failed_assignment_sets_nothing" PROPERTIES
     PASS_REGULAR_EXPRESSION "undefined: x")
+
+# Every opening parenthesis needs its closing one
+calc_fails(parens "(1+2")
+calc_fails(parens "((1+2)")
+calc_fails(parens "2*(3+4")
+calc_fails(parens "(1+2)*(3+4")
+calc_fails(parens "sin(0")
+calc_fails(parens "sqrt(16")
+calc_fails(parens "pow(2,3")
+calc_fails(parens "max(1,2")
+calc_fails(parens "sin(cos(0)")
+calc_fails(parens "hex(255")
+calc_fails(parens "-(2")
+calc_fails(parens "x=(1+2")
+calc_fails(parens "rm1(100,5")
+calc_fails(parens "(")
+calc_fails(parens "(1+2))")
+calc_test(parens "(1+2)" "3")
+calc_test(parens "((1+2))*3" "9")
+calc_test(parens "sin(cos(0)-1)" "0")
+calc_test(parens "pow((1+1),(2+1))" "8")
+
+add_test(NAME "parens:message" COMMAND c "(1+2")
+set_tests_properties("parens:message" PROPERTIES
+    PASS_REGULAR_EXPRESSION "^syntax error: missing \\)[\r\n]+$")

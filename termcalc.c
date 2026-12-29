@@ -569,6 +569,17 @@ static double parse_rm1(Parser *p) {
 
 static double parse_power(Parser *p);
 
+// Consume the closing parenthesis of a group or call. A NaN value means an
+// error inside the parentheses was already reported.
+static bool expect_rparen(Parser *p, double val) {
+    if (p->cur.type == TOK_RPAREN) {
+        next_token(p);
+        return true;
+    }
+    if (!isnan(val)) fprintf(stderr, "syntax error: missing )\n");
+    return false;
+}
+
 // primary: number | identifier | function(expr) | (expr) | -power | ~power
 static double parse_primary(Parser *p) {
     // Unary minus/plus
@@ -590,7 +601,7 @@ static double parse_primary(Parser *p) {
     if (p->cur.type == TOK_LPAREN) {
         next_token(p);
         double val = parse_expr(p);
-        if (p->cur.type == TOK_RPAREN) next_token(p);
+        if (!expect_rparen(p, val)) return NAN;
         return val;
     }
 
@@ -616,10 +627,10 @@ static double parse_primary(Parser *p) {
             if (p->cur.type == TOK_OP && p->cur.op == ',') {
                 next_token(p);
                 double arg2 = parse_expr(p);
-                if (p->cur.type == TOK_RPAREN) next_token(p);
+                if (!expect_rparen(p, arg2)) return NAN;
                 return call_func2(name, arg1, arg2);
             }
-            if (p->cur.type == TOK_RPAREN) next_token(p);
+            if (!expect_rparen(p, arg1)) return NAN;
             return call_func(name, arg1);
         }
 

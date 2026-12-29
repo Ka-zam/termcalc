@@ -54,7 +54,8 @@ c                    # interactive mode
 Unary `-` and `~` bind looser than `^`, so `-2^2` is `-4` and `~2^2` is `-5`.
 Bitwise operators work on 64-bit two's complement values: `-1 & 0xFF` is `255`,
 `~0` is `-1` and `hex(-1)` is `0xFFFFFFFFFFFFFFFF`. Anything left over after a
-complete expression, as in `2(3)` or `1 2`, is a syntax error.
+complete expression, as in `2(3)` or `1 2`, is a syntax error, and so is a
+missing closing parenthesis.
 
 ### Number Formats
 | Format | Example |
