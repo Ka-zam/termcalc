@@ -126,6 +126,19 @@ if(BUILD_TESTING)
     set_tests_properties(rm1_fractional_reps rm1_invalid_weight rm1_brzycki_limit
         rm1_lander_limit rm1_extra_argument rm1_unknown_method rm1_fractional_method
         rm1_method_out_of_range rm1_removed_function PROPERTIES WILL_FAIL TRUE)
+
+    include(tests.cmake)
+endif()
+
+# Run the tests before each commit (see .githooks/pre-commit)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} config core.hooksPath .githooks
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        )
+    endif()
 endif()
 
 # Optimize for speed

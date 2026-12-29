@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build and run the test suite before every commit.
+# Enabled by `git config core.hooksPath .githooks` (CMake does this on configure).
+# Tests run against the working tree. Bypass with `git commit --no-verify`.
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+# Git exports these to hooks; they would confuse any git command CMake runs.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+
+build=build
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT
+
+fail() {
+    cat "$log"
+    echo "pre-commit: $1, commit aborted" >&2
+    exit 1
+}
+
+if [ ! -f "$build/CMakeCache.txt" ]; then
+    cmake -B "$build" -DCMAKE_BUILD_TYPE=Release >"$log" 2>&1 || fail "configure failed"
+fi
+cmake --build "$build" >"$log" 2>&1 || fail "build failed"
+ctest --test-dir "$build" --output-on-failure -j 8 >"$log" 2>&1 || fail "tests failed"
+
+tail -n 3 "$log" | grep 'tests passed'

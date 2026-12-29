@@ -16,6 +16,17 @@ cmake --build build
 cmake --install build
 ```
 
+## Tests
+
+```bash
+ctest --test-dir build -j 8
+```
+
+Expression tests live in `tests.cmake`, one line per case:
+`calc_test(group "expr" "expected")`. Configuring with CMake sets
+`core.hooksPath` to `.githooks`, whose `pre-commit` hook builds and runs the
+tests and aborts the commit if any fail.
+
 ## Usage
 
 ```bash
