@@ -537,13 +537,15 @@ static double parse_rm1(Parser *p) {
     return estimate_1rm(method, weight, reps);
 }
 
-// primary: number | identifier | function(expr) | (expr) | -primary | ~primary
+static double parse_power(Parser *p);
+
+// primary: number | identifier | function(expr) | (expr) | -power | ~primary
 static double parse_primary(Parser *p) {
     // Unary minus/plus
     if (p->cur.type == TOK_OP && (p->cur.op == '-' || p->cur.op == '+')) {
         char op = p->cur.op;
         next_token(p);
-        double val = parse_primary(p);
+        double val = parse_power(p);  // binds looser than ^: -x^2 == -(x^2)
         return op == '-' ? -val : val;
     }
 
