@@ -50,11 +50,37 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 # Find libreadline
-find_library(READLINE_LIBRARY readline REQUIRED)
-find_path(READLINE_INCLUDE_DIR readline/readline.h REQUIRED)
+# macOS ships libedit under the readline name, which lacks rl_bind_keyseq and
+# the history-search functions. Look for GNU readline from Homebrew first.
+set(READLINE_HINTS "")
+if(APPLE)
+    find_program(BREW_EXECUTABLE brew)
+    if(BREW_EXECUTABLE)
+        execute_process(
+            COMMAND ${BREW_EXECUTABLE} --prefix readline
+            OUTPUT_VARIABLE BREW_READLINE_PREFIX
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+    endif()
+    list(APPEND READLINE_HINTS
+        ${BREW_READLINE_PREFIX}
+        /opt/homebrew/opt/readline
+        /usr/local/opt/readline
+    )
+endif()
+
+find_library(READLINE_LIBRARY readline HINTS ${READLINE_HINTS} PATH_SUFFIXES lib REQUIRED)
+find_path(READLINE_INCLUDE_DIR readline/readline.h HINTS ${READLINE_HINTS} PATH_SUFFIXES include REQUIRED)
 
 if(NOT READLINE_LIBRARY)
     message(FATAL_ERROR "libreadline not found. Please install libreadline-dev")
+endif()
+
+if(APPLE AND READLINE_LIBRARY MATCHES "\\.sdk/|^/usr/lib/")
+    message(FATAL_ERROR
+        "Only the system libedit was found (${READLINE_LIBRARY}), which is not GNU readline. "
+        "Install it with: brew install readline")
 endif()
 
 message(STATUS "Found readline: ${READLINE_LIBRARY}")
@@ -112,7 +138,13 @@ target_compile_options(c PRIVATE
     -Wpedantic
 )
 
-target_link_options(c PRIVATE -flto -s)
+target_link_options(c PRIVATE -flto)
+if(APPLE)
+    # Apple's ld rejects -s as obsolete; strip the binary after linking instead
+    add_custom_command(TARGET c POST_BUILD COMMAND strip $<TARGET_FILE:c>)
+else()
+    target_link_options(c PRIVATE -s)
+endif()
 
 # Install to ~/.local/bin
 install(TARGETS c DESTINATION $ENV{HOME}/.local/bin)
