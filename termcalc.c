@@ -194,9 +194,11 @@ static bool parse_number(Parser *p) {
             // Binary
             p->pos += 2;
             uint64_t val = 0;
+            const char *digits = p->pos;
             while (*p->pos == '0' || *p->pos == '1') {
                 val = (val << 1) | (*p->pos++ - '0');
             }
+            if (p->pos == digits) { p->pos = start; return false; }
             p->cur.num = (double)val;
             p->cur.type = TOK_NUM;
             return true;
@@ -319,6 +321,33 @@ static void next_token(Parser *p) {
 
 static double parse_expr(Parser *p);
 
+// Bitwise operations work on 64-bit two's complement integers held in doubles.
+// Casting an out-of-range double to uint64_t is undefined, so convert here:
+// negative values wrap (-1 is all ones) and anything too large saturates.
+static uint64_t to_u64(double v) {
+    if (isnan(v)) return 0;
+    if (v >= 0x1p64) return UINT64_MAX;
+    if (v <= -0x1p63) return (uint64_t)INT64_MIN;
+    if (v < 0) return (uint64_t)(int64_t)v;
+    return (uint64_t)v;
+}
+
+// A double holds only 53 bits, so a result like ~0xF0 cannot be stored as an
+// unsigned value without losing its low bits. When the unsigned value is not
+// exact, return the signed reading instead (~0xF0 is -241), which to_u64 maps
+// back to the same bit pattern.
+static double from_u64(uint64_t v) {
+    double d = (double)v;
+    if (d < 0x1p64 && (uint64_t)d == v) return d;
+    return (double)(int64_t)v;
+}
+
+// Shifting by a negative count or by 64 or more is undefined in C; give 0.
+static uint64_t shift_u64(uint64_t v, double count, bool left) {
+    if (!(count >= 0 && count < 64)) return 0;
+    return left ? v << (int)count : v >> (int)count;
+}
+
 // Degree trig helpers. Arguments are reduced mod 360 so that the quadrant
 // boundaries come out exact: sind(180) is 0, not 1.2e-16.
 static double deg_to_rad(double deg) { return deg * (PI / 180.0); }
@@ -401,11 +430,11 @@ static double estimate_1rm(Rm1Method method, double weight, double reps) {
 
 // Two-argument functions
 static double call_func2(const char *name, double arg1, double arg2) {
-    if (strcmp(name, "bxor") == 0) return (double)((uint64_t)arg1 ^ (uint64_t)arg2);
-    if (strcmp(name, "band") == 0) return (double)((uint64_t)arg1 & (uint64_t)arg2);
-    if (strcmp(name, "bor") == 0) return (double)((uint64_t)arg1 | (uint64_t)arg2);
-    if (strcmp(name, "shl") == 0) return (double)((uint64_t)arg1 << (int)arg2);
-    if (strcmp(name, "shr") == 0) return (double)((uint64_t)arg1 >> (int)arg2);
+    if (strcmp(name, "bxor") == 0) return from_u64(to_u64(arg1) ^ to_u64(arg2));
+    if (strcmp(name, "band") == 0) return from_u64(to_u64(arg1) & to_u64(arg2));
+    if (strcmp(name, "bor") == 0) return from_u64(to_u64(arg1) | to_u64(arg2));
+    if (strcmp(name, "shl") == 0) return from_u64(shift_u64(to_u64(arg1), arg2, true));
+    if (strcmp(name, "shr") == 0) return from_u64(shift_u64(to_u64(arg1), arg2, false));
     if (strcmp(name, "pow") == 0) return pow(arg1, arg2);
     // mod is the floored modulo, so it pairs with // and takes the sign of the
     // divisor; rem is C's truncated remainder and pairs with %.
@@ -457,10 +486,10 @@ static double call_func(const char *name, double arg) {
     if (strcmp(name, "ln") == 0) return log(arg);
 
     // Bitwise functions
-    if (strcmp(name, "bnot") == 0) return (double)(~(uint64_t)arg);
-    if (strcmp(name, "not8") == 0) return (double)((uint8_t)~(uint8_t)arg);
-    if (strcmp(name, "not16") == 0) return (double)((uint16_t)~(uint16_t)arg);
-    if (strcmp(name, "not32") == 0) return (double)((uint32_t)~(uint32_t)arg);
+    if (strcmp(name, "bnot") == 0) return from_u64(~to_u64(arg));
+    if (strcmp(name, "not8") == 0) return (double)((uint8_t)~to_u64(arg));
+    if (strcmp(name, "not16") == 0) return (double)((uint16_t)~to_u64(arg));
+    if (strcmp(name, "not32") == 0) return (double)((uint32_t)~to_u64(arg));
 
     // Programmer functions - format converters (set output format)
     if (strcmp(name, "hex") == 0) { g_output_fmt = FMT_HEX; return arg; }
@@ -479,9 +508,10 @@ static double call_func(const char *name, double arg) {
     if (strcmp(name, "toTB") == 0 || strcmp(name, "totb") == 0) return arg / TB;
 
     // Bit manipulation
-    if (strcmp(name, "popcount") == 0) return (double)__builtin_popcountll((uint64_t)arg);
-    if (strcmp(name, "clz") == 0) return arg == 0 ? 64 : (double)__builtin_clzll((uint64_t)arg);
-    if (strcmp(name, "ctz") == 0) return arg == 0 ? 64 : (double)__builtin_ctzll((uint64_t)arg);
+    uint64_t bits = to_u64(arg);
+    if (strcmp(name, "popcount") == 0) return (double)__builtin_popcountll(bits);
+    if (strcmp(name, "clz") == 0) return bits == 0 ? 64 : (double)__builtin_clzll(bits);
+    if (strcmp(name, "ctz") == 0) return bits == 0 ? 64 : (double)__builtin_ctzll(bits);
 
     fprintf(stderr, "unknown function: %s\n", name);
     return NAN;
@@ -539,7 +569,7 @@ static double parse_rm1(Parser *p) {
 
 static double parse_power(Parser *p);
 
-// primary: number | identifier | function(expr) | (expr) | -power | ~primary
+// primary: number | identifier | function(expr) | (expr) | -power | ~power
 static double parse_primary(Parser *p) {
     // Unary minus/plus
     if (p->cur.type == TOK_OP && (p->cur.op == '-' || p->cur.op == '+')) {
@@ -552,8 +582,8 @@ static double parse_primary(Parser *p) {
     // Bitwise NOT
     if (p->cur.type == TOK_OP && p->cur.op == '~') {
         next_token(p);
-        double val = parse_primary(p);
-        return (double)(~(uint64_t)val);
+        double val = parse_power(p);  // like unary minus: ~x^2 == ~(x^2)
+        return from_u64(~to_u64(val));
     }
 
     // Parentheses
@@ -649,9 +679,7 @@ static double parse_shift(Parser *p) {
         char op = p->cur.op;
         next_token(p);
         double right = parse_additive(p);
-        uint64_t l = (uint64_t)left;
-        int r = (int)right;
-        left = (op == 'L') ? (double)(l << r) : (double)(l >> r);
+        left = from_u64(shift_u64(to_u64(left), right, op == 'L'));
     }
     return left;
 }
@@ -662,7 +690,7 @@ static double parse_bitand(Parser *p) {
     while (p->cur.type == TOK_OP && p->cur.op == '&') {
         next_token(p);
         double right = parse_shift(p);
-        left = (double)((uint64_t)left & (uint64_t)right);
+        left = from_u64(to_u64(left) & to_u64(right));
     }
     return left;
 }
@@ -673,7 +701,7 @@ static double parse_bitor(Parser *p) {
     while (p->cur.type == TOK_OP && p->cur.op == '|') {
         next_token(p);
         double right = parse_bitand(p);
-        left = (double)((uint64_t)left | (uint64_t)right);
+        left = from_u64(to_u64(left) | to_u64(right));
     }
     return left;
 }
@@ -686,6 +714,17 @@ static double parse_expr(Parser *p) {
 // ============================================================================
 // Top-level: handle assignment or expression
 // ============================================================================
+
+// The whole input must be consumed: "2(3)" or "1 2" is an error, not 2 or 1.
+static double parse_complete(Parser *p) {
+    double val = parse_expr(p);
+    if (p->cur.type != TOK_END) {
+        // A NaN here means an earlier error was already reported.
+        if (!isnan(val)) fprintf(stderr, "syntax error\n");
+        return NAN;
+    }
+    return val;
+}
 
 static double evaluate(const char *input) {
     g_output_fmt = FMT_DEC;  // Reset format for each expression
@@ -704,8 +743,8 @@ static double evaluate(const char *input) {
 
         if (p.cur.type == TOK_OP && p.cur.op == '=') {
             next_token(&p);
-            double val = parse_expr(&p);
-            set_var(name, val);
+            double val = parse_complete(&p);
+            if (!isnan(val)) set_var(name, val);
             return val;
         }
 
@@ -714,7 +753,7 @@ static double evaluate(const char *input) {
         p.cur = saved_tok;
     }
 
-    return parse_expr(&p);
+    return parse_complete(&p);
 }
 
 // ============================================================================
@@ -737,16 +776,17 @@ static void print_binary(uint64_t val) {
 
 static void print_result(double val) {
     if (isnan(val)) return;
+    if (val == 0) val = 0.0;  // print negative zero as 0
 
     switch (g_output_fmt) {
         case FMT_HEX:
-            printf("0x%" PRIX64 "\n", (uint64_t)val);
+            printf("0x%" PRIX64 "\n", to_u64(val));
             break;
         case FMT_BIN:
-            print_binary((uint64_t)val);
+            print_binary(to_u64(val));
             break;
         case FMT_OCT:
-            printf("0o%" PRIo64 "\n", (uint64_t)val);
+            printf("0o%" PRIo64 "\n", to_u64(val));
             break;
         case FMT_DEC:
         default:
